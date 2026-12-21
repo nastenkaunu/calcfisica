@@ -13,7 +13,7 @@
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
   :root {
-    --mm: 5.34px;
+    --mm: 5.34px;                 /* píxeles CSS por milímetro (se recalcula al abrir) */
     --lcd: #1E2229;
     --lcd-ink: #d3dccb;
     --lcd-strong: #f0f5ea;
@@ -30,9 +30,11 @@
   }
   body { font-family: var(--font); font-variant-ligatures: none; }
 
+  /* Todo lo que no sea la pantalla o una tecla no responde al toque */
   .lock { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 50; touch-action: none; }
   #stage { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 60; pointer-events: none; overflow: hidden; }
 
+  /* Ventana de la pantalla (61 × 17 mm) */
   .lcd {
     position: absolute; pointer-events: auto;
     background: var(--lcd); color: var(--lcd-ink);
@@ -59,6 +61,7 @@
   }
   .cal-num { margin: 0; font-size: calc(var(--mm) * 2.8); font-weight: 700; color: var(--lcd-strong); }
 
+  /* Teclas (cada una cubre un hueco de la carcasa) */
   .key {
     position: absolute; pointer-events: auto;
     display: grid; place-items: center;
@@ -81,38 +84,14 @@
   .key.eq { font-size: calc(var(--mm) * 4.6); color: #1c1206; background: linear-gradient(180deg, #f3a955, #d98128); }
   #stage.hide .screen { visibility: hidden; }
 
+  /* Calibración: contornos de los huecos */
   .hole { position: absolute; display: none; border: 1px solid #ff4d4d; pointer-events: none; }
   #stage.cal .hole { display: block; }
 
-  #camOverlay {
-    display: none; position: fixed; inset: 0; z-index: 150;
-    background: #000; flex-direction: column; touch-action: auto;
-  }
-  #camOverlay.open { display: flex; }
-  #camVideo {
-    flex: 1; width: 100%; height: 100%; object-fit: cover; background: #000;
-  }
-  .cam-bar {
-    position: fixed; left: 0; right: 0; bottom: max(16px, env(safe-area-inset-bottom));
-    display: flex; align-items: center; justify-content: space-evenly; gap: 16px;
-    padding: 0 24px; pointer-events: none;
-  }
-  .cam-bar button {
-    pointer-events: auto; border: 0; cursor: pointer;
-    font: 700 14px var(--font); border-radius: 999px;
-  }
-  #camSnap {
-    width: 74px; height: 74px; background: #f3a955; color: #191106;
-    box-shadow: 0 0 0 4px rgba(255,255,255,.25);
-  }
-  #camClose {
-    padding: 12px 18px; background: rgba(24,28,34,.85); color: #e6ebe0;
-    border: 1px solid #4c5664 !important;
-  }
-
+  /* Modal discreto para Gemini API Key */
   #keyModal {
     display: none; position: fixed; inset: 0; z-index: 250;
-    background: rgba(0, 0, 0, .78);
+    background: rgba(0, 0, 0, .82);
     align-items: center; justify-content: center; padding: 16px;
     touch-action: auto;
   }
@@ -148,18 +127,10 @@
 <input id="file" type="file" accept="image/*" capture="environment" hidden>
 <div id="boot" style="display:none;position:fixed;top:0;left:0;right:0;z-index:300;padding:8px;background:#000;color:#ff8a80;font:13px/1.3 monospace;white-space:pre-wrap"></div>
 
-<div id="camOverlay" aria-hidden="true">
-  <video id="camVideo" autoplay playsinline muted></video>
-  <div class="cam-bar">
-    <button type="button" id="camClose">Cerrar</button>
-    <button type="button" id="camSnap">FOTO</button>
-  </div>
-</div>
-
 <div id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyTitle">
   <div class="key-card">
     <h2 id="keyTitle">Gemini API Key</h2>
-    <p>Se guarda solo en este dispositivo (<code>localStorage</code>). Si dejas <code>GEMINI_API_KEY</code> vacía en el código, se pedirá al entrar.</p>
+    <p>Se guarda solo en este dispositivo (localStorage). Si dejas GEMINI_API_KEY vacía en el código, se pedirá al entrar.</p>
     <input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="AIza...">
     <div class="key-actions">
       <button type="button" class="btn-clear" id="keyClear">Borrar</button>
@@ -170,6 +141,7 @@
 </div>
 
 <script>
+/* Si algo falla al cargar, el motivo aparece escrito arriba de la pantalla */
 (function () {
   var b = document.getElementById('boot');
   function mostrar(m) {
@@ -192,32 +164,44 @@
 </script>
 
 <script>
-(() => {
+(function () {
   /* ============ CONFIGURACIÓN ============ */
-  const GEMINI_API_KEY = "";
-  const MODELOS = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.6-flash"];
+  var GEMINI_API_KEY = "";
+  var MODELOS = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.6-flash"];
 
   /* ============ MEDIDAS (en milímetros) ============ */
-  const PHONE = { diag: 6.2, px_w: 720, px_h: 1520 };
-  const DISP_W = PHONE.diag * 25.4 * PHONE.px_w / Math.hypot(PHONE.px_w, PHONE.px_h);
-  const DISP_H = PHONE.diag * 25.4 * PHONE.px_h / Math.hypot(PHONE.px_w, PHONE.px_h);
-  const WIN_W = 61, WIN_H = 17;
-  const VENT_TOP = 30.9;
-  const PAD = 1.2;
-  const REF = { cx: 41.7, top: 34.9, w: 68.4, h: 19.8 };
-  const FX = WIN_W / REF.w, FY = WIN_H / REF.h;
+  var PHONE = { diag: 6.2, px_w: 720, px_h: 1520 };
+  var DISP_W = PHONE.diag * 25.4 * PHONE.px_w / Math.hypot(PHONE.px_w, PHONE.px_h);
+  var DISP_H = PHONE.diag * 25.4 * PHONE.px_h / Math.hypot(PHONE.px_w, PHONE.px_h);
+  var WIN_W = 61, WIN_H = 17;
+  var VENT_TOP = 30.9;                     /* bajado ~5 mm respecto a 25.9 */
+  var PAD = 1.2;
+  var REF = { cx: 41.7, top: 34.9, w: 68.4, h: 19.8 };
+  var FX = WIN_W / REF.w, FY = WIN_H / REF.h;
 
-  const HUECOS = [];
-  const filasP = [65.9, 76.6, 87.3, 98.0], filasG = [111.5, 124.15, 136.8];
-  for (let r = 0; r < 4; r++) for (let c = 0; c < 6; c++) HUECOS.push({ id: `r${r + 1}c${c + 1}`, cx: 11.5 + 12.05 * c, cy: filasP[r], w: 9.0, h: 6.1 });
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 5; c++) HUECOS.push({ id: `r${r + 5}c${c + 1}`, cx: 12.2 + 14.5 * c, cy: filasG[r], w: 11.9, h: 8.5 });
-  for (let c = 0; c < 3; c++) HUECOS.push({ id: `r8c${c + 1}`, cx: 12.2 + 14.5 * c, cy: 149.4, w: 11.9, h: 8.6 });
+  var HUECOS = [];
+  var filasP = [65.9, 76.6, 87.3, 98.0], filasG = [111.5, 124.15, 136.8];
+  var r, c;
+  for (r = 0; r < 4; r++) for (c = 0; c < 6; c++) HUECOS.push({ id: 'r' + (r + 1) + 'c' + (c + 1), cx: 11.5 + 12.05 * c, cy: filasP[r], w: 9.0, h: 6.1 });
+  for (r = 0; r < 3; r++) for (c = 0; c < 5; c++) HUECOS.push({ id: 'r' + (r + 5) + 'c' + (c + 1), cx: 12.2 + 14.5 * c, cy: filasG[r], w: 11.9, h: 8.5 });
+  for (c = 0; c < 3; c++) HUECOS.push({ id: 'r8c' + (c + 1), cx: 12.2 + 14.5 * c, cy: 149.4, w: 11.9, h: 8.6 });
   HUECOS.push({ id: 'r8c4', cx: 62.95, cy: 149.4, w: 26.4, h: 8.6 });
-  HUECOS.forEach(h => { h.cx = DISP_W / 2 + (h.cx - REF.cx) * FX; h.cy = VENT_TOP + (h.cy - REF.top) * FY; h.w *= FX; h.h *= FY; });
-  const VENTANA = { cx: DISP_W / 2, cy: VENT_TOP + WIN_H / 2, w: WIN_W, h: WIN_H };
-  const ALTO_UTIL = Math.max(...HUECOS.map(h => h.cy + h.h / 2)) + PAD + 6;
+  for (var i = 0; i < HUECOS.length; i++) {
+    var h = HUECOS[i];
+    h.cx = DISP_W / 2 + (h.cx - REF.cx) * FX;
+    h.cy = VENT_TOP + (h.cy - REF.top) * FY;
+    h.w *= FX;
+    h.h *= FY;
+  }
+  var VENTANA = { cx: DISP_W / 2, cy: VENT_TOP + WIN_H / 2, w: WIN_W, h: WIN_H };
+  var maxBottom = 0;
+  for (i = 0; i < HUECOS.length; i++) {
+    var b = HUECOS[i].cy + HUECOS[i].h / 2;
+    if (b > maxBottom) maxBottom = b;
+  }
+  var ALTO_UTIL = maxBottom + PAD + 6;
 
-  const FUNCIONES = {
+  var FUNCIONES = {
     r5c5: { f: 'up', label: '▲', cls: 'arrow' },
     r6c5: { f: 'down', label: '▼', cls: 'arrow' },
     r8c1: { f: 'cam', icon: true },
@@ -225,7 +209,7 @@
     r8c3: { f: 'mode', label: '123' },
     r8c4: { f: 'eq', label: '=', cls: 'eq' }
   };
-  const CAL = {
+  var CAL = {
     r5c1: { f: 'cal-left', label: '◀' }, r5c2: { f: 'cal-right', label: '▶' },
     r5c3: { f: 'cal-up', label: '▲' }, r5c4: { f: 'cal-down', label: '▼' },
     r5c5: { f: 'cal-ok', label: 'OK', cls: 'eq' },
@@ -236,138 +220,130 @@
   };
 
   /* ============ REFERENCIAS DE CLASE ============ */
-  const REFERENCIAS_CLASE = `
-REFERENCIAS DEL CURSO (úsalas como método y convenciones obligatorias; el curso usa punto decimal, g = 9.80 m/s²):
+  var REFERENCIAS_CLASE = [
+    'REFERENCIAS DEL CURSO (úsalas como método y convenciones obligatorias; el curso usa punto decimal, g = 9.80 m/s²):',
+    'MRU: velocidad constante, a = 0. x(t) = x0 + v0(t − t0). Para alcance o encuentro se igualan posiciones xA(t) = xC(t). km/h → m/s: multiplicar por 1000/3600.',
+    'MRUA: se reconoce por "acelera", "frena", "parte del reposo" (v0 = 0) o "se detiene" (vf = 0). vf = v0 + at; xf = x0 + v0t + ½at²; vf² = v0² + 2a(xf − x0); xf − xi = ((vi + vf)/2)t; a = (vf − vi)/t.',
+    'Vectores: Ax = A cosθ, Ay = A sinθ. Rx = ΣAx, Ry = ΣAy, R = √(Rx² + Ry²), θ = arctan(Ry/Rx) corrigiendo cuadrante. A·B = AxBx + AyBy. |A×B| = AB sinφ.',
+    'Proyectiles: v0x = v0 cosα0, v0y = v0 sinα0; x(t) = v0x·t; y(t) = y0 + v0y·t − ½gt².',
+    'Caída libre: +y hacia arriba, ay = −g = −9.80 m/s². vy = v0y − gt; y = y0 + v0y·t − ½gt²; vy² = v0y² − 2gΔy.',
+    'Trabajo: W = F·s·cosφ = Fx·sx + Fy·sy. Leyes de Newton: ΣFx = m·ax, ΣFy = m·ay, fk = μk·N. Hooke: Fe = k·Δx. Energía: Em = ½mv² + mgh + ½kx².',
+    'ESTILO DEL CURSO: fórmula inicial, datos con unidades, sustitución y cada operación en líneas separadas; redondea a 3 cifras significativas.'
+  ].join('\n');
 
-MRU: velocidad constante, a = 0. x(t) = x0 + v0(t − t0). Para alcance o encuentro se igualan posiciones xA(t) = xC(t). km/h → m/s: multiplicar por 1000/3600.
-MRUA: se reconoce por "acelera", "frena", "parte del reposo" (v0 = 0) o "se detiene" (vf = 0). vf = v0 + at; xf = x0 + v0t + ½at²; vf² = v0² + 2a(xf − x0); xf − xi = ((vi + vf)/2)t; a = (vf − vi)/t. Verifica que el signo de a sea coherente (frenado: a opuesta a v).
-Vectores: Ax = A cosθ, Ay = A sinθ (θ desde +x, respetando el cuadrante). Rx = ΣAx, Ry = ΣAy, R = √(Rx² + Ry²), θ = arctan(Ry/Rx) corrigiendo el cuadrante (si Rx < 0 sumar 180°). A·B = AxBx + AyBy = AB cosφ; cosφ = A·B/(|A||B|). |A×B| = AB sinφ.
-Proyectiles: v0x = v0 cosα0, v0y = v0 sinα0 (ángulo bajo la horizontal es negativo); x(t) = v0x·t; y(t) = y0 + v0y·t − ½gt². En la altura máxima vy = 0. Se despeja t de la ecuación vertical (a veces cuadrática, se descarta la raíz negativa) y se reemplaza en x.
-Caída libre: +y hacia arriba, ay = −g = −9.80 m/s². vy = v0y − gt; y = y0 + v0y·t − ½gt²; vy² = v0y² − 2gΔy. Al volver al nivel de lanzamiento la rapidez es igual a la inicial.
-Trabajo de fuerza constante: W = F·s·cosφ = Fx·sx + Fy·sy. Positivo si φ < 90°, negativo si φ > 90° (roce, φ = 180°), nulo si φ = 90° (normal, peso en horizontal). Trabajo total = suma de los trabajos de cada fuerza.
-Leyes de Newton: DCL de cada cuerpo, ejes alineados con el movimiento o la aceleración, ΣFx = m·ax, ΣFy = m·ay. fk = μk·N; fs = μs·N en el límite de deslizar. Equilibrio: ΣF = 0. Define siempre con qué referencia se mide el ángulo de la figura antes de descomponer el peso.
-Hooke: Fe = k·Δx (magnitud), restauradora Fe = −kx. Trabajo W = ½kx²; entre dos deformaciones W = ½kx2² − ½kx1²; k = F/x.
-Energía: Em = ½mv² + mgh + ½kx². Define nivel de referencia (h = 0), estado inicial (i) y final (f). Sin roce: Em,i = Em,f. Con roce: Ki + Ugi + Uei + Wnc = Kf + Ugf + Uef, con Wnc = −fk·d = −μk·m·g·d. Si sale una cuadrática, resuélvela y descarta la raíz negativa. Trabajo del peso en un columpio: Wg = −wR(1 − cosθ0).
+  var SYSTEM = 'Eres un tutor de Física Mecánica universitaria. Recibes la foto de uno o varios ejercicios y entregas SOLO datos matemáticos, como en una pizarra.\nDevuelve únicamente JSON con este formato:\n{"ejercicios": [{"item": string, "datos": string, "desarrollo": string}]}\n' + REFERENCIAS_CLASE;
 
-ESTILO DEL CURSO: cada desarrollo parte por la fórmula inicial, luego los datos con unidades, luego la sustitución y cada operación en líneas separadas (como en pizarra), sin omitir ningún cálculo, y termina con el resultado y su unidad. Redondea a 3 cifras significativas salvo que el enunciado pida otra cosa.`;
-
-  const SYSTEM = `Eres un tutor de Física Mecánica universitaria. Recibes la foto de uno o varios ejercicios y entregas SOLO datos matemáticos, como en una pizarra.
-Reglas de salida (estrictas):
-- NO repitas el enunciado y NO escribas frases, explicaciones, comentarios, introducciones, conclusiones ni verificaciones en palabras.
-- Cada ejercicio o ítem se identifica únicamente con su número o letra tal como aparece en la foto (por ejemplo "1", "2.3", "a)", "b)"). Si no tiene número, usa "1". Si hay varios ítems, entrega uno por uno en el orden de la foto.
-- "datos": una línea por dato, con símbolo, valor y unidad (por ejemplo "m = 10 kg"); la incógnita se escribe como "t = ?". Sin frases.
-- "desarrollo": líneas de matemáticas: fórmula inicial, sustitución y cada cálculo en una línea, sin saltarse ninguna operación; la última línea es el resultado con su unidad.
-- Escribe en texto plano con símbolos Unicode (½, ², √, ·, θ, Δ, °, Σ, →). Sin LaTeX ni Markdown. Separa las líneas con saltos de línea.
-- Usa g = 9.80 m/s² salvo que el enunciado indique otro valor, y punto decimal como en el curso.
-- Si la imagen no es legible o no es un ejercicio de física, devuelve la lista "ejercicios" vacía.
-Devuelve únicamente JSON con este formato:
-{"ejercicios": [{"item": string, "datos": string, "desarrollo": string}]}
-${REFERENCIAS_CLASE}`;
-
-  const SCHEMA = {
-    type: "OBJECT",
+  var SCHEMA = {
+    type: 'OBJECT',
     properties: {
       ejercicios: {
-        type: "ARRAY",
+        type: 'ARRAY',
         items: {
-          type: "OBJECT",
-          properties: { item: { type: "STRING" }, datos: { type: "STRING" }, desarrollo: { type: "STRING" } },
-          required: ["item", "datos", "desarrollo"]
+          type: 'OBJECT',
+          properties: { item: { type: 'STRING' }, datos: { type: 'STRING' }, desarrollo: { type: 'STRING' } },
+          required: ['item', 'datos', 'desarrollo']
         }
       }
     },
-    required: ["ejercicios"]
+    required: ['ejercicios']
   };
 
   /* ============ ESTADO ============ */
-  const $ = id => document.getElementById(id);
-  const stage = $('stage'), file = $('file');
-  const keyModal = $('keyModal'), keyInput = $('keyInput');
-  const camOverlay = $('camOverlay'), camVideo = $('camVideo');
-  let imageB64 = null, busy = false, data = null, view = 'des', calMode = false;
-  let cal = { dx: 0, dy: 0, sx: 1, sy: 1 };
-  let keyResolver = null, camStream = null;
+  function $(id) { return document.getElementById(id); }
+  var stage = $('stage'), file = $('file');
+  var keyModal = $('keyModal'), keyInput = $('keyInput');
+  var imageB64 = null, busy = false, data = null, view = 'des', calMode = false;
+  var cal = { dx: 0, dy: 0, sx: 1, sy: 1 };
+  var keyResolver = null;
 
   try {
-    const g = JSON.parse(localStorage.getItem('cal_carcasa2') || 'null');
-    if (g && [g.dx, g.dy, g.sx, g.sy].every(isFinite)) cal = g;
+    var g = JSON.parse(localStorage.getItem('cal_carcasa2') || 'null');
+    if (g && isFinite(g.dx) && isFinite(g.dy) && isFinite(g.sx) && isFinite(g.sy)) cal = g;
   } catch (e) {}
 
-  const readStoredKey = () => {
+  function readStoredKey() {
     try { return (localStorage.getItem('gemini_key') || '').trim(); } catch (e) { return ''; }
-  };
-  const writeStoredKey = val => {
+  }
+  function writeStoredKey(val) {
     try {
       if (val) localStorage.setItem('gemini_key', val);
       else localStorage.removeItem('gemini_key');
     } catch (e) {}
-  };
+  }
 
   function abrirModalKey() {
     if (!keyModal || !keyInput) return Promise.resolve('');
     keyInput.value = readStoredKey();
     keyModal.classList.add('open');
-    setTimeout(() => { try { keyInput.focus(); } catch (e) {} }, 30);
-    return new Promise(resolve => { keyResolver = resolve; });
+    setTimeout(function () { try { keyInput.focus(); } catch (e) {} }, 30);
+    return new Promise(function (resolve) { keyResolver = resolve; });
   }
   function cerrarModalKey(valorFinal) {
     if (keyModal) keyModal.classList.remove('open');
     if (keyResolver) {
-      const fn = keyResolver;
+      var fn = keyResolver;
       keyResolver = null;
       fn(valorFinal);
     }
   }
 
-  $('keySave').addEventListener('click', () => {
-    const v = keyInput.value.trim();
+  $('keySave').addEventListener('click', function () {
+    var v = keyInput.value.trim();
     writeStoredKey(v);
     cerrarModalKey(v);
   });
-  $('keyClear').addEventListener('click', () => {
+  $('keyClear').addEventListener('click', function () {
     keyInput.value = '';
     writeStoredKey('');
     cerrarModalKey('');
   });
-  $('keyCancel').addEventListener('click', () => cerrarModalKey(readStoredKey()));
-  keyInput.addEventListener('keydown', e => {
+  $('keyCancel').addEventListener('click', function () { cerrarModalKey(readStoredKey()); });
+  keyInput.addEventListener('keydown', function (e) {
     if (e.key === 'Enter') { e.preventDefault(); $('keySave').click(); }
     else if (e.key === 'Escape') { e.preventDefault(); $('keyCancel').click(); }
   });
 
-  const getKey = async (allowPrompt = false) => {
-    if (GEMINI_API_KEY.trim()) return GEMINI_API_KEY.trim();
-    const stored = readStoredKey();
-    if (stored) return stored;
-    if (!allowPrompt) return '';
-    return await abrirModalKey();
-  };
+  function getKey(allowPrompt) {
+    if (GEMINI_API_KEY.trim()) return Promise.resolve(GEMINI_API_KEY.trim());
+    var stored = readStoredKey();
+    if (stored) return Promise.resolve(stored);
+    if (!allowPrompt) return Promise.resolve('');
+    return abrirModalKey();
+  }
 
   /* ============ CONSTRUCCIÓN DE LA CARCASA ============ */
-  const lcd = document.createElement('div'); lcd.className = 'lcd'; lcd.id = 'lcd';
-  const screen = document.createElement('div'); screen.className = 'screen'; screen.id = 'screen';
+  var lcd = document.createElement('div'); lcd.className = 'lcd'; lcd.id = 'lcd';
+  var screen = document.createElement('div'); screen.className = 'screen'; screen.id = 'screen';
   lcd.appendChild(screen); stage.appendChild(lcd);
-  const lcdHole = document.createElement('div'); lcdHole.className = 'hole'; stage.appendChild(lcdHole);
+  var lcdHole = document.createElement('div'); lcdHole.className = 'hole'; stage.appendChild(lcdHole);
 
-  const CAM_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 5.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg>';
-  const keyEls = {}, holeEls = {};
-  HUECOS.forEach(h => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.dataset.id = h.id;
-    stage.appendChild(b); keyEls[h.id] = b;
-    const o = document.createElement('div'); o.className = 'hole'; stage.appendChild(o); holeEls[h.id] = o;
-    b.addEventListener('click', () => pulsar(h.id));
-  });
+  var CAM_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 5.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg>';
+  var keyEls = {}, holeEls = {};
+  for (i = 0; i < HUECOS.length; i++) {
+    (function (h) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.dataset.id = h.id;
+      stage.appendChild(b); keyEls[h.id] = b;
+      var o = document.createElement('div'); o.className = 'hole'; stage.appendChild(o); holeEls[h.id] = o;
+      b.addEventListener('click', function () { pulsar(h.id); });
+    })(HUECOS[i]);
+  }
 
   function etiquetas() {
-    HUECOS.forEach(h => {
-      const b = keyEls[h.id];
-      const def = calMode ? CAL[h.id] : FUNCIONES[h.id];
+    for (var idx = 0; idx < HUECOS.length; idx++) {
+      var h = HUECOS[idx];
+      var b = keyEls[h.id];
+      var def = calMode ? CAL[h.id] : FUNCIONES[h.id];
       b.className = 'key' + (def ? ' ' + (def.cls || '') : ' dead');
       b.innerHTML = '';
-      if (def) { if (def.icon) b.innerHTML = CAM_SVG; else b.textContent = def.label; b.setAttribute('aria-label', def.f); }
-      else b.removeAttribute('aria-label');
-    });
+      if (def) {
+        if (def.icon) b.innerHTML = CAM_SVG;
+        else b.textContent = def.label;
+        b.setAttribute('aria-label', def.f);
+      } else {
+        b.removeAttribute('aria-label');
+      }
+    }
     marcar();
   }
   function marcar() { if (keyEls.r8c2) keyEls.r8c2.classList.toggle('on', !calMode && view === 'datos'); }
@@ -375,24 +351,28 @@ ${REFERENCIAS_CLASE}`;
   /* ============ POSICIÓN Y ESCALA ============ */
   function layout() {
     try {
-      const w = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 360);
-      const h = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 640);
-      const kw = w / DISP_W;
-      let k = kw, xOff = 0;
+      var w = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 360);
+      var h = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 640);
+      var kw = w / DISP_W;
+      var k = kw, xOff = 0;
       if (w / h > 0.8) { k = Math.min(kw, h / ALTO_UTIL); xOff = (w - DISP_W * k) / 2; }
       else if (h < ALTO_UTIL * kw) { k = h / ALTO_UTIL; xOff = (w - DISP_W * k) / 2; }
       if (!isFinite(k) || k <= 0) k = 3;
       document.documentElement.style.setProperty('--mm', k + 'px');
-      const kx = k * cal.sx, ky = k * cal.sy;
-      const place = (el, cx, cy, ww, hh, pad) => {
+      var kx = k * cal.sx, ky = k * cal.sy;
+      function place(el, cx, cy, ww, hh, pad) {
         el.style.left = (xOff + (cx - ww / 2 + cal.dx - pad) * kx) + 'px';
         el.style.top = ((cy - hh / 2 + cal.dy - pad) * ky) + 'px';
         el.style.width = ((ww + 2 * pad) * kx) + 'px';
         el.style.height = ((hh + 2 * pad) * ky) + 'px';
-      };
+      }
       place(lcd, VENTANA.cx, VENTANA.cy, VENTANA.w, VENTANA.h, 0.6);
       place(lcdHole, VENTANA.cx, VENTANA.cy, VENTANA.w, VENTANA.h, 0);
-      HUECOS.forEach(h => { place(keyEls[h.id], h.cx, h.cy, h.w, h.h, PAD); place(holeEls[h.id], h.cx, h.cy, h.w, h.h, 0); });
+      for (var idx = 0; idx < HUECOS.length; idx++) {
+        var hh = HUECOS[idx];
+        place(keyEls[hh.id], hh.cx, hh.cy, hh.w, hh.h, PAD);
+        place(holeEls[hh.id], hh.cx, hh.cy, hh.w, hh.h, 0);
+      }
     } catch (e) {
       if (window.__diag) window.__diag('ERR LAYOUT: ' + (e && e.message ? e.message : e));
     }
@@ -402,8 +382,9 @@ ${REFERENCIAS_CLASE}`;
   /* ============ PANTALLA ============ */
   function stat(text, quiet) {
     screen.innerHTML = '';
-    const p = document.createElement('p');
-    p.className = 'stat' + (quiet ? ' quiet' : ''); p.textContent = text;
+    var p = document.createElement('p');
+    p.className = 'stat' + (quiet ? ' quiet' : '');
+    p.textContent = text;
     screen.appendChild(p);
   }
 
@@ -418,84 +399,38 @@ ${REFERENCIAS_CLASE}`;
     marcar();
     if (!data) { stat(view !== 'des' ? '—' : (imageB64 ? 'FOTO ✓' : '_')); return; }
     screen.innerHTML = '';
-    data.forEach(e => {
-      const box = document.createElement('div'); box.className = 'ej';
-      const h = document.createElement('h3'); h.textContent = e.item;
-      const pre = document.createElement('pre');
+    for (var idx = 0; idx < data.length; idx++) {
+      var e = data[idx];
+      var box = document.createElement('div'); box.className = 'ej';
+      var h = document.createElement('h3'); h.textContent = e.item;
+      var pre = document.createElement('pre');
       pre.textContent = (view === 'datos' ? e.datos : e.desarrollo) || '—';
-      box.append(h, pre);
+      box.appendChild(h);
+      box.appendChild(pre);
       screen.appendChild(box);
-    });
+    }
     screen.scrollTop = 0;
   }
 
   /* ============ CALIBRACIÓN ============ */
   function calTexto() {
     screen.innerHTML = '';
-    const p = document.createElement('p'); p.className = 'cal-num';
-    p.textContent = `X${cal.dx.toFixed(2)} Y${cal.dy.toFixed(2)} W${cal.sx.toFixed(3)} H${cal.sy.toFixed(3)}`;
+    var p = document.createElement('p'); p.className = 'cal-num';
+    p.textContent = 'X' + cal.dx.toFixed(2) + ' Y' + cal.dy.toFixed(2) + ' W' + cal.sx.toFixed(3) + ' H' + cal.sy.toFixed(3);
     screen.appendChild(p);
   }
   function guardarCal() { try { localStorage.setItem('cal_carcasa2', JSON.stringify(cal)); } catch (e) {} }
   function entrarCal() { calMode = true; stage.classList.add('cal'); etiquetas(); calTexto(); }
   function salirCal() { calMode = false; stage.classList.remove('cal'); guardarCal(); etiquetas(); paint(); }
 
-  /* ============ CÁMARA DIRECTA ============ */
-  function detenerCamara() {
-    if (camStream) {
-      camStream.getTracks().forEach(t => t.stop());
-      camStream = null;
-    }
-    camVideo.srcObject = null;
-    camOverlay.classList.remove('open');
-    camOverlay.setAttribute('aria-hidden', 'true');
-  }
-
-  async function abrirCamaraDirecta() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      file.click();
-      return;
-    }
-    try {
-      camStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-        audio: false
-      });
-      camVideo.srcObject = camStream;
-      camOverlay.classList.add('open');
-      camOverlay.setAttribute('aria-hidden', 'false');
-    } catch (e) {
-      detenerCamara();
-      file.click();
-    }
-  }
-
-  $('camClose').addEventListener('click', detenerCamara);
-  $('camSnap').addEventListener('click', () => {
-    const vw = camVideo.videoWidth, vh = camVideo.videoHeight;
-    if (!vw || !vh) return;
-    const max = 1600;
-    const k = Math.min(1, max / Math.max(vw, vh));
-    const c = document.createElement('canvas');
-    c.width = Math.round(vw * k);
-    c.height = Math.round(vh * k);
-    c.getContext('2d').drawImage(camVideo, 0, 0, c.width, c.height);
-    imageB64 = c.toDataURL('image/jpeg', 0.85).split(',')[1];
-    detenerCamara();
-    data = null; view = 'des';
-    keyEls.r8c4.disabled = false;
-    paint();
-    resolver(true);
-  });
-
   /* ============ ACCIONES DE LAS TECLAS ============ */
   function pulsar(id) {
-    const def = calMode ? CAL[id] : FUNCIONES[id];
+    var def = calMode ? CAL[id] : FUNCIONES[id];
     if (!def) return;
-    const ajustar = () => { layout(); calTexto(); };
+    function ajustar() { layout(); calTexto(); }
     switch (def.f) {
       case 'datos': view = view === 'datos' ? 'des' : 'datos'; paint(); break;
-      case 'cam': abrirCamaraDirecta(); break;
+      case 'cam': file.click(); break;
       case 'mode': stage.classList.toggle('hide'); break;
       case 'eq': resolver(); break;
       case 'cal-left': cal.dx -= 0.25; ajustar(); break;
@@ -513,55 +448,55 @@ ${REFERENCIAS_CLASE}`;
   }
 
   function scrollKey(id, dir) {
-    const btn = keyEls[id];
-    let t1 = null, t2 = null;
-    const stop = () => { clearTimeout(t1); clearInterval(t2); };
-    btn.addEventListener('pointerdown', e => {
+    var btn = keyEls[id];
+    var t1 = null, t2 = null;
+    function stop() { clearTimeout(t1); clearInterval(t2); }
+    btn.addEventListener('pointerdown', function (e) {
       if (calMode) return;
       e.preventDefault(); stop();
       screen.scrollBy({ top: dir * Math.max(30, screen.clientHeight * 0.8), behavior: 'smooth' });
-      t1 = setTimeout(() => { t2 = setInterval(() => screen.scrollBy({ top: dir * 24 }), 80); }, 400);
+      t1 = setTimeout(function () { t2 = setInterval(function () { screen.scrollBy({ top: dir * 24 }); }, 80); }, 400);
     });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, stop));
-    btn.addEventListener('contextmenu', e => e.preventDefault());
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { btn.addEventListener(ev, stop); });
+    btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   }
   scrollKey('r5c5', -1);
   scrollKey('r6c5', 1);
 
   (function () {
-    let t = null, x0 = 0, y0 = 0;
-    const stop = () => clearTimeout(t);
-    lcd.addEventListener('pointerdown', e => {
+    var t = null, x0 = 0, y0 = 0;
+    function stop() { clearTimeout(t); }
+    lcd.addEventListener('pointerdown', function (e) {
       x0 = e.clientX; y0 = e.clientY; stop();
-      t = setTimeout(() => { if (!calMode) entrarCal(); }, 1500);
+      t = setTimeout(function () { if (!calMode) entrarCal(); }, 1500);
     });
-    lcd.addEventListener('pointermove', e => { if (Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) > 10) stop(); });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => lcd.addEventListener(ev, stop));
+    lcd.addEventListener('pointermove', function (e) { if (Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) > 10) stop(); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { lcd.addEventListener(ev, stop); });
   })();
 
-  /* ============ RESPALDO ARCHIVO ============ */
-  file.onchange = async () => {
-    const f = file.files[0];
+  /* ============ CÁMARA ============ */
+  file.onchange = function () {
+    var f = file.files[0];
     if (!f) return;
-    try {
-      imageB64 = await shrink(f, 1600);
+    shrink(f, 1600).then(function (b64) {
+      imageB64 = b64;
       data = null; view = 'des';
       keyEls.r8c4.disabled = false;
       paint();
       resolver(true);
-    } catch (e) {
+    }).catch(function () {
       stat('ERR IMG');
-    }
+    });
     file.value = '';
   };
 
   function shrink(f, max) {
-    return new Promise((ok, fail) => {
-      const url = URL.createObjectURL(f);
-      const im = new Image();
-      im.onload = () => {
-        const k = Math.min(1, max / Math.max(im.width, im.height));
-        const c = document.createElement('canvas');
+    return new Promise(function (ok, fail) {
+      var url = URL.createObjectURL(f);
+      var im = new Image();
+      im.onload = function () {
+        var k = Math.min(1, max / Math.max(im.width, im.height));
+        var c = document.createElement('canvas');
         c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
         c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
         URL.revokeObjectURL(url);
@@ -573,13 +508,13 @@ ${REFERENCIAS_CLASE}`;
   }
 
   /* ============ RESOLVER CON GEMINI ============ */
-  const diag = m => { if (window.__diag) window.__diag(m); };
-  const msgErr = j => (j && j.error && j.error.message) || '';
+  function diag(m) { if (window.__diag) window.__diag(m); }
+  function msgErr(j) { return (j && j.error && j.error.message) || ''; }
 
-  async function llamar(modelo, key, conSchema, signal) {
-    const cfg = { responseMimeType: 'application/json' };
+  function llamar(modelo, key, conSchema, signal) {
+    var cfg = { responseMimeType: 'application/json' };
     if (conSchema) cfg.responseSchema = SCHEMA;
-    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelo) + ':generateContent', {
+    return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelo) + ':generateContent', {
       method: 'POST',
       signal: signal,
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
@@ -591,88 +526,97 @@ ${REFERENCIAS_CLASE}`;
         ] }],
         generationConfig: cfg
       })
+    }).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (j) { return { r: r, j: j }; });
     });
-    let j = null;
-    try { j = await r.json(); } catch (e) {}
-    return { r: r, j: j };
   }
 
-  let reqId = 0;
-  async function resolver(nueva) {
+  var reqId = 0;
+  function resolver(nueva) {
     if ((busy && !nueva) || !imageB64) return;
-    const mi = ++reqId;
-    const ctl = new AbortController();
-    const limite = setTimeout(() => ctl.abort(), 120000);
-    const key = await getKey(true);
-    diag('');
-    if (!key) { clearTimeout(limite); stat('ERR KEY'); return; }
+    var mi = ++reqId;
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var limite = setTimeout(function () { if (ctl) ctl.abort(); }, 120000);
+    getKey(true).then(function (key) {
+      diag('');
+      if (!key) { clearTimeout(limite); stat('ERR KEY'); return; }
 
-    view = 'des'; data = null; marcar();
-    setBusy(true);
-    stat('-', true);
+      view = 'des'; data = null; marcar();
+      setBusy(true);
+      stat('-', true);
 
-    try {
-      let res = null;
-      for (let i = 0; i < MODELOS.length; i++) {
-        res = await llamar(MODELOS[i], key, true, ctl.signal);
-        if (mi !== reqId) return;
-        if (res.r.status === 400 && /schema/i.test(msgErr(res.j))) {
-          res = await llamar(MODELOS[i], key, false, ctl.signal);
-          if (mi !== reqId) return;
+      var idx = 0;
+      function probarSiguiente() {
+        var modelo = MODELOS[idx];
+        return llamar(modelo, key, true, ctl ? ctl.signal : undefined).then(function (res) {
+          if (mi !== reqId) return null;
+          if (res.r.status === 400 && /schema/i.test(msgErr(res.j))) {
+            return llamar(modelo, key, false, ctl ? ctl.signal : undefined);
+          }
+          return res;
+        }).then(function (res) {
+          if (!res || mi !== reqId) return null;
+          if (res.r.status === 404 && idx + 1 < MODELOS.length) {
+            idx++;
+            return probarSiguiente();
+          }
+          return res;
+        });
+      }
+
+      return probarSiguiente().then(function (res) {
+        if (!res || mi !== reqId) return;
+        if (!res.r.ok) {
+          console.error(res.j);
+          diag('API ' + res.r.status + ': ' + msgErr(res.j).slice(0, 180));
+          stat('ERR ' + res.r.status);
+          return;
         }
-        if (res.r.status !== 404) break;
-      }
-      if (!res.r.ok) {
-        console.error(res.j);
-        diag('API ' + res.r.status + ': ' + msgErr(res.j).slice(0, 180));
-        stat('ERR ' + res.r.status);
-        return;
-      }
-      const j = res.j;
-      const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
-      const raw = parts.map(p => p.text || '').join('');
-      const lista = JSON.parse(raw.replace(/```json|```/g, '').trim()).ejercicios || [];
-      if (!lista.length) { stat('ERR ?'); return; }
-      data = lista;
-      paint();
-    } catch (e) {
+        var j = res.j;
+        var parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+        var raw = parts.map(function (p) { return p.text || ''; }).join('');
+        var lista = JSON.parse(raw.replace(/```json|```/g, '').trim()).ejercicios || [];
+        if (!lista.length) { stat('ERR ?'); return; }
+        data = lista;
+        paint();
+      });
+    }).catch(function (e) {
       if (mi !== reqId) return;
       console.error(e);
       diag('JS: ' + (e && e.message ? e.message : e));
       stat(e && e.name === 'AbortError' ? 'ERR T' : (e instanceof SyntaxError ? 'ERR FMT' : 'ERR RED'));
-    } finally {
+    }).then(function () {
       clearTimeout(limite);
       if (mi === reqId) setBusy(false);
-    }
+    });
   }
 
   /* ============ PANTALLA COMPLETA ============ */
   function enPantallaCompleta() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
   function bloquearVertical() {
-    try { const o = window.screen && window.screen.orientation; if (o && o.lock) o.lock('portrait').catch(function () {}); } catch (e) {}
+    try { var o = window.screen && window.screen.orientation; if (o && o.lock) o.lock('portrait').catch(function () {}); } catch (e) {}
   }
   function irPantallaCompleta() {
-    if (keyModal.classList.contains('open') || camOverlay.classList.contains('open')) return;
+    if (keyModal.classList.contains('open')) return;
     if (enPantallaCompleta()) return;
-    const d = document.documentElement;
-    const req = d.requestFullscreen || d.webkitRequestFullscreen;
+    var d = document.documentElement;
+    var req = d.requestFullscreen || d.webkitRequestFullscreen;
     if (!req) return;
     try {
-      const p = req.call(d, { navigationUI: 'hide' });
-      if (p && p.then) p.then(() => { bloquearVertical(); setTimeout(layout, 200); }).catch(() => {});
+      var p = req.call(d, { navigationUI: 'hide' });
+      if (p && p.then) p.then(function () { bloquearVertical(); setTimeout(layout, 200); }).catch(function () {});
       else bloquearVertical();
     } catch (e) {}
-    try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
+    try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(function () {}); } catch (e) {}
   }
-  ['pointerup', 'touchend', 'click'].forEach(ev => document.addEventListener(ev, irPantallaCompleta, true));
+  ['pointerup', 'touchend', 'click'].forEach(function (ev) { document.addEventListener(ev, irPantallaCompleta, true); });
   document.addEventListener('fullscreenchange', layout);
   document.addEventListener('webkitfullscreenchange', layout);
-  window.addEventListener('pagehide', detenerCamara);
 
   etiquetas();
   layout();
   paint();
-  setTimeout(() => {
+  setTimeout(function () {
     if (!GEMINI_API_KEY.trim() && !readStoredKey()) {
       abrirModalKey();
     }
