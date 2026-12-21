@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>Física paso a paso</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<style>
+  :root {
+    --mm: 5.34px;                 /* píxeles CSS por milímetro (se recalcula al abrir) */
+    --lcd: #1E2229;
+    --lcd-ink: #d3dccb;
+    --lcd-strong: #f0f5ea;
+    --lcd-ghost: #6f7b72;
+    --font: "JetBrains Mono", ui-monospace, Consolas, "Courier New", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    overscroll-behavior: none; touch-action: none;
+    background: #000;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none; user-select: none;
+  }
+  body { font-family: var(--font); font-variant-ligatures: none; }
+
+  /* Todo lo que no sea la pantalla o una tecla no responde al toque */
+  .lock { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 50; touch-action: none; }
+  #stage { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 60; pointer-events: none; overflow: hidden; }
+  #camVideo { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; z-index: 1; }
+
+  /* Ventana de la pantalla (61 × 17 mm) */
+  .lcd {
+    position: absolute; pointer-events: auto;
+    background: var(--lcd); color: var(--lcd-ink);
+    padding: calc(var(--mm) * 1.3) calc(var(--mm) * 1.8);
+    display: flex; flex-direction: column;
+    box-shadow: inset 0 2px 6px rgba(0,0,0,.6);
+  }
+  .screen {
+    flex: 1; min-height: 0; overflow-y: auto;
+    touch-action: pan-y; overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    font-size: calc(var(--mm) * 2.8); line-height: 1.4;
+  }
+  .screen::-webkit-scrollbar { display: none; }
+  .stat { margin: 0; font-size: calc(var(--mm) * 5); font-weight: 700; color: var(--lcd-strong); line-height: 1.1; }
+  .stat.quiet { font-size: 1em; font-weight: 400; text-align: right; color: var(--lcd-ink); }  /* "-" mientras piensa */
+  .ej { margin: 0 0 calc(var(--mm) * 1.6); }
+  .ej h3 { margin: 0; font-size: 1em; font-weight: 700; color: var(--lcd-strong); }
+  .ej pre {
+    margin: 0; font: 400 1em/1.4 var(--font);
+    white-space: pre-wrap; overflow-wrap: anywhere;
+    border-left: 2px solid var(--lcd-ghost); padding-left: calc(var(--mm) * 1.1);
+  }
+  .cal-num { margin: 0; font-size: calc(var(--mm) * 2.8); font-weight: 700; color: var(--lcd-strong); }
+
+  /* Teclas (cada una cubre un hueco de la carcasa) */
+  .key {
+    position: absolute; pointer-events: auto;
+    display: grid; place-items: center;
+    border: 0; padding: 0;
+    border-radius: calc(var(--mm) * 1.1);
+    font: 700 calc(var(--mm) * 2.8) var(--font); letter-spacing: .03em;
+    color: #e6ebe0;
+    background: linear-gradient(180deg, #424954, #2c323a);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.2);
+    touch-action: manipulation; cursor: pointer;
+  }
+  .key:active { filter: brightness(1.25); }
+  .key:disabled { opacity: .4; }
+  .key:focus-visible { outline: 2px solid #e8d36a; }
+  .key svg { width: calc(var(--mm) * 5); height: calc(var(--mm) * 5); }
+  .key.dead { pointer-events: none; background: #14171b; box-shadow: none; }   /* sin función: no responde al toque */
+  .key.fn { color: #171b20; background: linear-gradient(180deg, #bcc3ce, #959eac); }
+  .key.fn.on { background: linear-gradient(180deg, #f0d27a, #d4ae44); }
+  .key.arrow { background: linear-gradient(180deg, #353b45, #20252c); }
+  .key.eq { font-size: calc(var(--mm) * 4.6); color: #1c1206; background: linear-gradient(180deg, #f3a955, #d98128); }
+  #stage.hide .screen { visibility: hidden; }   /* 123: desaparece lo que hay en la pantalla, no las teclas */
+
+  /* Calibración: contornos de los huecos */
+  .hole { position: absolute; display: none; border: 1px solid #ff4d4d; pointer-events: none; }
+  #stage.cal .hole { display: block; }
+</style>
+</head>
+<body>
+
+<div class="lock" aria-hidden="true"></div>
+<div id="stage"></div>
+<video id="camVideo" playsinline autoplay muted></video>
+<canvas id="camCanvas" hidden></canvas>
+<div id="boot" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99;padding:8px;background:#000;color:#ff8a80;font:13px/1.3 monospace"></div>
+<script>
+/* Si algo falla al cargar, el motivo aparece escrito arriba de la pantalla (se ve solo cuando hay un error) */
+(function () {
+  var b = document.getElementById('boot');
+  function mostrar(m) { b.style.display = 'block'; b.textContent = m; }
+  window.__diag = function (m) { if (m) mostrar(m); else b.style.display = 'none'; };
+  window.addEventListener('error', function (e) { mostrar('ERR JS: ' + (e.message || '?') + (e.lineno ? ' (linea ' + e.lineno + ')' : '')); });
+  window.addEventListener('unhandledrejection', function (e) { mostrar('ERR PROMESA: ' + ((e.reason && e.reason.message) || e.reason)); });
+})();
+</script>
+
+<script>
+(() => {
+  /* ============ CONFIGURACIÓN ============ */
+  const GEMINI_API_KEY = "AQ.Ab8RN6JyNksNZVLyU4vsiqGQ3ZnmVXl40ZNoYHgkrm6ekifyCA";
+  // Se prueban en orden; si Google retira uno, pasa al siguiente (lista en ai.google.dev/gemini-api/docs/models)
+  const MODELOS = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.6-flash"];
+
+  /* ============ MEDIDAS (en milímetros) ============
+     Celular: Samsung A10, pantalla de 6.2" (720 x 1520 px).
+     Ventana de la carcasa: 61 x 17 mm (medida real). Las posiciones de las teclas se midieron en la foto
+     y se escalan para que la ventana mida exactamente eso. */
+  const PHONE = { diag: 6.2, px_w: 720, px_h: 1520 };
+  const DISP_W = PHONE.diag * 25.4 * PHONE.px_w / Math.hypot(PHONE.px_w, PHONE.px_h);   // ≈ 67.4 mm
+  const DISP_H = PHONE.diag * 25.4 * PHONE.px_h / Math.hypot(PHONE.px_w, PHONE.px_h);   // ≈ 142.3 mm
+  const WIN_W = 61, WIN_H = 17;
+  const VENT_TOP = 25.9;                     // borde superior de la ventana medido desde el borde superior de la pantalla
+  const PAD = 1.2;                           // las teclas se dibujan un poco más grandes que el hueco
+  const REF = { cx: 41.7, top: 34.9, w: 68.4, h: 19.8 };   // ventana medida en la foto (referencia)
+  const FX = WIN_W / REF.w, FY = WIN_H / REF.h;
+
+  const HUECOS = [];
+  const filasP = [65.9, 76.6, 87.3, 98.0], filasG = [111.5, 124.15, 136.8];
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 6; c++) HUECOS.push({ id: `r${r + 1}c${c + 1}`, cx: 11.5 + 12.05 * c, cy: filasP[r], w: 9.0, h: 6.1 });
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 5; c++) HUECOS.push({ id: `r${r + 5}c${c + 1}`, cx: 12.2 + 14.5 * c, cy: filasG[r], w: 11.9, h: 8.5 });
+  for (let c = 0; c < 3; c++) HUECOS.push({ id: `r8c${c + 1}`, cx: 12.2 + 14.5 * c, cy: 149.4, w: 11.9, h: 8.6 });
+  HUECOS.push({ id: 'r8c4', cx: 62.95, cy: 149.4, w: 26.4, h: 8.6 });
+  /* a coordenadas de la pantalla del celular */
+  HUECOS.forEach(h => { h.cx = DISP_W / 2 + (h.cx - REF.cx) * FX; h.cy = VENT_TOP + (h.cy - REF.top) * FY; h.w *= FX; h.h *= FY; });
+  const VENTANA = { cx: DISP_W / 2, cy: VENT_TOP + WIN_H / 2, w: WIN_W, h: WIN_H };
+  const ALTO_UTIL = Math.max(...HUECOS.map(h => h.cy + h.h / 2)) + PAD + 1;
+
+  /* Qué hace cada hueco (los demás quedan sin función y sin tacto) */
+  const FUNCIONES = {
+    r5c5: { f: 'up', label: '▲', cls: 'arrow' },
+    r6c5: { f: 'down', label: '▼', cls: 'arrow' },
+    r8c1: { f: 'cam', icon: true },
+    r8c2: { f: 'datos', label: 'DATOS', cls: 'fn' },
+    r8c3: { f: 'mode', label: '123' },
+    r8c4: { f: 'eq', label: '=', cls: 'eq' }
+  };
+  /* Teclas en modo calibración */
+  const CAL = {
+    r5c1: { f: 'cal-left', label: '◀' }, r5c2: { f: 'cal-right', label: '▶' },
+    r5c3: { f: 'cal-up', label: '▲' }, r5c4: { f: 'cal-down', label: '▼' },
+    r5c5: { f: 'cal-ok', label: 'OK', cls: 'eq' },
+    r6c1: { f: 'cal-wminus', label: 'W−' }, r6c2: { f: 'cal-wplus', label: 'W+' },
+    r6c3: { f: 'cal-hminus', label: 'H−' }, r6c4: { f: 'cal-hplus', label: 'H+' },
+    r6c5: { f: 'cal-reset', label: 'RST' }
+  };
+
+  /* ============ REFERENCIAS DE CLASE ============ */
+  const REFERENCIAS_CLASE = `
+REFERENCIAS DEL CURSO (úsalas como método y convenciones obligatorias; el curso usa punto decimal, g = 9.80 m/s²):
+
+MRU: velocidad constante, a = 0. x(t) = x0 + v0(t − t0). Para alcance o encuentro se igualan posiciones xA(t) = xC(t). km/h → m/s: multiplicar por 1000/3600.
+MRUA: se reconoce por "acelera", "frena", "parte del reposo" (v0 = 0) o "se detiene" (vf = 0). vf = v0 + at; xf = x0 + v0t + ½at²; vf² = v0² + 2a(xf − x0); xf − xi = ((vi + vf)/2)t; a = (vf − vi)/t. Verifica que el signo de a sea coherente (frenado: a opuesta a v).
+Vectores: Ax = A cosθ, Ay = A sinθ (θ desde +x, respetando el cuadrante). Rx = ΣAx, Ry = ΣAy, R = √(Rx² + Ry²), θ = arctan(Ry/Rx) corrigiendo el cuadrante (si Rx < 0 sumar 180°). A·B = AxBx + AyBy = AB cosφ; cosφ = A·B/(|A||B|). |A×B| = AB sinφ.
+Proyectiles: v0x = v0 cosα0, v0y = v0 sinα0 (ángulo bajo la horizontal es negativo); x(t) = v0x·t; y(t) = y0 + v0y·t − ½gt². En la altura máxima vy = 0. Se despeja t de la ecuación vertical (a veces cuadrática, se descarta la raíz negativa) y se reemplaza en x.
+Caída libre: +y hacia arriba, ay = −g = −9.80 m/s². vy = v0y − gt; y = y0 + v0y·t − ½gt²; vy² = v0y² − 2gΔy. Al volver al nivel de lanzamiento la rapidez es igual a la inicial.
+Trabajo de fuerza constante: W = F·s·cosφ = Fx·sx + Fy·sy. Positivo si φ < 90°, negativo si φ > 90° (roce, φ = 180°), nulo si φ = 90° (normal, peso en horizontal). Trabajo total = suma de los trabajos de cada fuerza.
+Leyes de Newton: DCL de cada cuerpo, ejes alineados con el movimiento o la aceleración, ΣFx = m·ax, ΣFy = m·ay. fk = μk·N; fs = μs·N en el límite de deslizar. Equilibrio: ΣF = 0. Define siempre con qué referencia se mide el ángulo de la figura antes de descomponer el peso.
+Hooke: Fe = k·Δx (magnitud), restauradora Fe = −kx. Trabajo W = ½kx²; entre dos deformaciones W = ½kx2² − ½kx1²; k = F/x.
+Energía: Em = ½mv² + mgh + ½kx². Define nivel de referencia (h = 0), estado inicial (i) y final (f). Sin roce: Em,i = Em,f. Con roce: Ki + Ugi + Uei + Wnc = Kf + Ugf + Uef, con Wnc = −fk·d = −μk·m·g·d. Si sale una cuadrática, resuélvela y descarta la raíz negativa. Trabajo del peso en un columpio: Wg = −wR(1 − cosθ0).
+
+ESTILO DEL CURSO: cada desarrollo parte por la fórmula inicial, luego los datos con unidades, luego la sustitución y cada operación en líneas separadas (como en pizarra), sin omitir ningún cálculo, y termina con el resultado y su unidad. Redondea a 3 cifras significativas salvo que el enunciado pida otra cosa.
+
+EJEMPLOS RESUELTOS DEL CURSO (solo para imitar el formato del desarrollo; no copies sus números):
+
+1.1 (alcance MRU)
+x(t) = x0 + v·t ; xA(t) = xC(t)
+vA = 95 km/h = 95 · 1000/3600 = 26.389 m/s
+vC = 75 km/h = 75 · 1000/3600 = 20.833 m/s
+xA(t) = 0 + 26.389·t
+xC(t) = 110 + 20.833·t
+26.389·t = 110 + 20.833·t
+26.389·t − 20.833·t = 110
+5.556·t = 110
+t = 110/5.556 = 19.8 s
+
+1.2 (posición MRU)
+xf = xi + vx·t
+xi = 0 m ; vx = 22.2 m/s ; t = 3.02 s
+xf = 0 + (22.2)·(3.02)
+xf = 67.044 m
+
+1.3 (rapidez constante)
+v = Δx/Δt = (xf − xi)/(tf − ti)
+xi = 0 m ; xf = 150 m ; Δt = 6.0 s
+Δx = 150 − 0 = 150 m
+v = 150 m / 6.0 s = 25 m/s
+
+2.1 (MRUA, rapidez inicial y aceleración)
+xf − xi = ((vi + vf)/2)·t ; a = (vf − vi)/t
+70.0 = ((vi + 15.0)/2)·7.00
+70.0/7.00 = (vi + 15.0)/2
+10.0 = (vi + 15.0)/2
+20.0 = vi + 15.0
+vi = 20.0 − 15.0 = 5.00 m/s
+a = (15.0 − 5.00)/7.00 = 10.0/7.00 = 1.43 m/s²
+
+2.2 (aceleración media)
+a = (vf − vi)/Δt
+vi = 25 m/s ; vf = 16 m/s ; Δt = 6.0 s
+a = (16 − 25)/6.0 = −9/6.0 = −1.5 m/s²
+
+2.3 (posición y velocidad MRUA)
+x(t) = x0 + v0t + ½at² ; v(t) = v0 + at
+x(2.0) = 5.0 + (15)(2.0) + ½(4.0)(2.0)²
+x(2.0) = 5.0 + 30 + 0.5(4.0)(4.0)
+x(2.0) = 5.0 + 30 + 8.0 = 43.0 m
+v(2.0) = 15 + (4.0)(2.0) = 15 + 8.0 = 23 m/s
+
+3.1 (suma de tres vectores)
+Rx = ΣAx ; Ry = ΣAy ; R = √(Rx² + Ry²) ; θ = arctan(Ry/Rx)
+Ax = 72.4 cos(58.0°) = 38.37 m
+Ay = 72.4 sin(58.0°) = 61.40 m
+Bx = 57.3 cos(216.0°) = −46.36 m
+By = 57.3 sin(216.0°) = −33.68 m
+Cx = 17.8 cos(270.0°) = 0.00 m
+Cy = 17.8 sin(270.0°) = −17.80 m
+Rx = 38.37 − 46.36 + 0.00 = −7.99 m
+Ry = 61.40 − 33.68 − 17.80 = 9.92 m
+R = √((−7.99)² + (9.92)²) = √(63.84 + 98.41) = √162.25 = 12.7 m
+θ = arctan(9.92/−7.99) + 180° = −51.15° + 180° = 128.85°
+
+3.2 (magnitud de suma de dos vectores)
+Ax = A cosθA ; Ay = A sinθA ; R = √(Rx² + Ry²)
+Ax = 2.80 cos(60.0°) = 2.80 · 0.5 = 1.40 cm
+Ay = 2.80 sin(60.0°) = 2.80 · 0.8660 = 2.425 cm
+Bx = 1.90 cos(−60.0°) = 1.90 · 0.5 = 0.95 cm
+By = 1.90 sin(−60.0°) = 1.90 · (−0.8660) = −1.645 cm
+Rx = 1.40 + 0.95 = 2.35 cm
+Ry = 2.425 − 1.645 = 0.78 cm
+R = √((2.35)² + (0.78)²) = √(5.5225 + 0.6084) = √6.1309 = 2.48 cm
+
+3.3 (producto escalar y ángulo)
+A·B = AxBx + AyBy ; cosφ = A·B/(|A||B|)
+A·B = (4)(2) + (3)(−1) = 8 − 3 = 5
+|A| = √(4² + 3²) = √(16 + 9) = √25 = 5
+|B| = √(2² + (−1)²) = √(4 + 1) = √5 ≈ 2.236
+cosφ = 5/(5·√5) = 1/√5 ≈ 0.4472
+φ = arccos(0.4472) = 63.4°
+
+4.1 (lanzamiento descendente desde ventana)
+y(t) = y0 + v0y·t − ½gt² ; x(t) = v0x·t
+v0x = 10.0 cos(−20°) = 9.397 m/s
+v0y = 10.0 sin(−20°) = −3.420 m/s
+y0 = 0 m ; yf = −8.0 m
+−8.0 = 0 + (−3.420)t − ½(9.80)t²
+4.90t² + 3.420t − 8.0 = 0
+t = (−3.420 + √((3.420)² − 4(4.90)(−8.0)))/(2(4.90))
+t = (−3.420 + √(11.696 + 156.8))/9.80
+t = (−3.420 + √168.496)/9.80 = (−3.420 + 12.981)/9.80 = 0.976 s
+x = (9.397)·(0.976) = 9.17 m
+
+4.2 (altura máxima y tiempo de subida)
+v0y = v0 sinα0 ; t1 = v0y/g ; h = v0y·t1 − ½g·t1²
+v0y = 37.0 sin(53.1°) = 37.0 · 0.7997 = 29.59 m/s
+t1 = 29.59/9.80 = 3.02 s
+h = (29.59)(3.02) − ½(9.80)(3.02)²
+h = 89.36 − 4.90(9.12)
+h = 89.36 − 44.69 = 44.67 m
+
+4.3 (lanzamiento horizontal)
+x = v0x·t ; y = −½gt²
+x = (9.0)(0.50) = 4.5 m
+y = −½(9.80)(0.50)² = −4.90 · 0.25 = −1.225 m
+(x, y) = (4.5 m, −1.225 m)
+
+5.1 (ladrillo soltado)
+y = −½gt² ; vy = −gt
+y = −½(9.80)(2.50)² = −4.90 · 6.25 = −30.625 m
+h = 30.625 m
+vy = −(9.80)(2.50) = −24.5 m/s
+|vf| = 24.5 m/s
+
+5.2 (lanzamiento vertical)
+vy² = v0y² − 2g·hmáx ; vy = v0y − gt
+0 = (15.0)² − 2(9.80)hmáx
+0 = 225 − 19.6hmáx
+19.6hmáx = 225 ⇒ hmáx = 225/19.6 = 11.48 m
+0 = 15.0 − 9.80·tsubida ⇒ 9.80·tsubida = 15.0 ⇒ tsubida = 15.0/9.80 = 1.53 s
+
+5.3 (tiempos con velocidad dada)
+vy(t) = v0 − gt
+20.0 = 40.0 − 9.80t1 ⇒ 9.80t1 = 40.0 − 20.0 = 20.0 ⇒ t1 = 20.0/9.80 = 2.04 s
+−20.0 = 40.0 − 9.80t2 ⇒ 9.80t2 = 40.0 + 20.0 = 60.0 ⇒ t2 = 60.0/9.80 = 6.12 s
+
+6.1 (trabajo de empuje)
+W = F·s·cosφ
+F = 210 N ; s = 18 m ; φ = 30°
+W = (210)·(18)·cos(30°)
+W = 3780 · 0.866025 = 3273.57 J = 3.27 kJ
+
+6.2 (tractor y roce)
+W = F·s·cosφ ; Wtot = WT + Wf + Wn + Ww
+WT = (5000)·(20)·cos(36.9°) = 100000 · 0.800 = 80000 J = 80 kJ
+Wf = (3500)·(20)·cos(180°) = 70000 · (−1) = −70000 J = −70 kJ
+Wn = 0 J ; Ww = 0 J
+Wtot = 80000 + (−70000) + 0 + 0 = 10000 J = 10 kJ
+
+6.3 (trabajo con componentes)
+W = F·s = Fx·sx + Fy·sy
+Fx = 160 N ; Fy = −40 N ; sx = 14 m ; sy = 11 m
+W = (160)(14) + (−40)(11) = 2240 − 440 = 1800 J = 1.80 kJ
+
+7.1 (bloque en rampa con resorte; en este ejercicio de pizarra el curso toma N = P·sin(40°) y Px = P·cos(40°) según la figura de la pizarra; en otros ejercicios define tú el ángulo según la figura)
+ΣFx = 0 ⇒ fs − Fe + Px = 0 ; ΣFy = 0 ⇒ N − Py = 0 ; Fe = k·Δx
+P = m·g = 10 · 9.8 = 98 N
+N = Py = P sin(40°) = 98 · 0.6428 = 63.00 N
+fs = μs·N = 0.2 · 63.00 = 12.60 N
+Px = P cos(40°) = 98 · 0.7660 = 75.07 N
+fs − Fe + Px = 0 ⇒ 12.60 − Fe + 75.07 = 0 ⇒ Fe = 87.67 N
+87.67 = 500·Δx ⇒ Δx = 87.67/500 = 0.1753 m = 17.53 cm
+
+7.2 (segunda ley)
+ax = ΣFx/m ; x = ½·ax·t²
+ax = 100 N / 22.5 kg = 4.444 m/s²
+x = ½(4.444)(10.0)² = 0.5 · 4.444 · 100 = 222.22 m
+
+7.3 (descomposición de fuerza)
+Fx = F cos(30°) ; Fy = F sin(30°)
+60.0 = F cos(30°) ⇒ F = 60.0/cos(30°) = 60.0/0.866025 = 69.28 N
+Fy = (69.28) sin(30°) = 69.28 · 0.5 = 34.64 N
+
+8.1 (resorte de báscula)
+k = F/x ; W = ½kx²
+k = 600 N / 0.010 m = 60000 N/m = 6.0 × 10⁴ N/m
+W = ½(60000)(0.010)² = 30000 · 0.0001 = 3.0 J
+
+8.2 (deformación elástica)
+Fe = k·Δx
+87.67 = 500·Δx
+Δx = 87.67/500 = 0.1753 m = 17.53 cm
+
+8.3 (trabajo para estirar un resorte)
+W = ½kd²
+k = 20.0 N/m ; d = 0.106 m
+W = ½(20.0)(0.106)² = 10.0 · 0.011236 = 0.112 J
+
+9.1 (energía sin roce)
+Em,1 = Em,2 ⇒ ½mv1² = ½kd²
+½(0.100)(1.50)² = ½(20.0)d²
+0.050 · 2.25 = 10.0·d² ⇒ 0.1125 = 10.0·d²
+d² = 0.1125/10.0 = 0.01125 ⇒ d = √0.01125 = 0.106 m = 10.6 cm
+
+9.2 (energía con roce)
+Em,1 + Wnc = Em,2 ⇒ ½mv1² − μk·m·g·d = ½kd²
+½(0.100)(1.50)² − (0.47)(0.100)(9.80)d = ½(20.0)d²
+0.1125 − 0.4606d = 10.0d² ⇒ 10.0d² + 0.4606d − 0.1125 = 0
+d = (−0.4606 + √((0.4606)² − 4(10.0)(−0.1125)))/(2(10.0))
+d = (−0.4606 + √(0.21215 + 4.50))/20.0 = (−0.4606 + √4.71215)/20.0
+d = (−0.4606 + 2.17075)/20.0 = 0.0855 m = 8.55 cm
+
+9.3 (trabajo del peso en un columpio)
+Wg = −wR(1 − cosθ0)
+θ0 = 90° ⇒ cos(90°) = 0
+Wg = −wR(1 − 0)
+Wg = −wR`;
+
+  const SYSTEM = `Eres un tutor de Física Mecánica universitaria. Recibes la foto de uno o varios ejercicios y entregas SOLO datos matemáticos, como en una pizarra.
+Reglas de salida (estrictas):
+- NO repitas el enunciado y NO escribas frases, explicaciones, comentarios, introducciones, conclusiones ni verificaciones en palabras.
+- Cada ejercicio o ítem se identifica únicamente con su número o letra tal como aparece en la foto (por ejemplo "1", "2.3", "a)", "b)"). Si no tiene número, usa "1". Si hay varios ítems, entrega uno por uno en el orden de la foto.
+- "datos": una línea por dato, con símbolo, valor y unidad (por ejemplo "m = 10 kg"); la incógnita se escribe como "t = ?". Sin frases.
+- "desarrollo": líneas de matemáticas: fórmula inicial, sustitución y cada cálculo en una línea, sin saltarse ninguna operación; la última línea es el resultado con su unidad.
+- Escribe en texto plano con símbolos Unicode (½, ², √, ·, θ, Δ, °, Σ, →). Sin LaTeX ni Markdown. Separa las líneas con saltos de línea.
+- Usa g = 9.80 m/s² salvo que el enunciado indique otro valor, y punto decimal como en el curso.
+- Si la imagen no es legible o no es un ejercicio de física, devuelve la lista "ejercicios" vacía.
+Devuelve únicamente JSON con este formato:
+{"ejercicios": [{"item": string, "datos": string, "desarrollo": string}]}
+${REFERENCIAS_CLASE}`;
+
+  const SCHEMA = {
+    type: "OBJECT",
+    properties: {
+      ejercicios: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: { item: { type: "STRING" }, datos: { type: "STRING" }, desarrollo: { type: "STRING" } },
+          required: ["item", "datos", "desarrollo"]
+        }
+      }
+    },
+    required: ["ejercicios"]
+  };
+
+  /* ============ ESTADO ============ */
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), camVideo = $('camVideo'), camCanvas = $('camCanvas');
+  let imageB64 = null, busy = false, data = null, view = 'des', calMode = false, stream = null;
+  let cal = { dx: 0, dy: 0, sx: 1, sy: 1 };
+  try {
+    const g = JSON.parse(localStorage.getItem('cal_carcasa2') || 'null');
+    if (g && [g.dx, g.dy, g.sx, g.sy].every(isFinite)) cal = g;
+  } catch (e) {}
+
+  const getKey = () => {
+    if (GEMINI_API_KEY.trim()) return GEMINI_API_KEY.trim();
+    try { return (localStorage.getItem('gemini_key') || '').trim(); } catch (e) { return ''; }
+  };
+
+  /* ============ CONSTRUCCIÓN DE LA CARCASA ============ */
+  const lcd = document.createElement('div'); lcd.className = 'lcd'; lcd.id = 'lcd';
+  const screen = document.createElement('div'); screen.className = 'screen'; screen.id = 'screen';
+  lcd.appendChild(screen); stage.appendChild(lcd);
+  const lcdHole = document.createElement('div'); lcdHole.className = 'hole'; stage.appendChild(lcdHole);
+
+  const CAM_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 5.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg>';
+  const keyEls = {}, holeEls = {};
+  HUECOS.forEach(h => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.id = h.id;
+    stage.appendChild(b); keyEls[h.id] = b;
+    const o = document.createElement('div'); o.className = 'hole'; stage.appendChild(o); holeEls[h.id] = o;
+    b.addEventListener('click', () => pulsar(h.id));
+  });
+
+  function etiquetas() {
+    HUECOS.forEach(h => {
+      const b = keyEls[h.id];
+      const def = calMode ? CAL[h.id] : FUNCIONES[h.id];
+      b.className = 'key' + (def ? ' ' + (def.cls || '') : ' dead');
+      b.innerHTML = '';
+      if (def) { if (def.icon) b.innerHTML = CAM_SVG; else b.textContent = def.label; b.setAttribute('aria-label', def.f); }
+      else b.removeAttribute('aria-label');
+    });
+    marcar();
+  }
+  function marcar() { keyEls.r8c2.classList.toggle('on', !calMode && view === 'datos'); }
+
+  /* ============ POSICIÓN Y ESCALA ============ */
+  function layout() {
+    const w = window.innerWidth, h = window.innerHeight;
+    const kw = w / DISP_W;                                // píxeles CSS por mm (tamaño real)
+    let k = kw, xOff = 0;
+    if (w / h > 0.8) { k = Math.min(kw, h / ALTO_UTIL); xOff = (w - DISP_W * k) / 2; }              // pruebas en computador
+    else if (h < ALTO_UTIL * kw) { k = h / ALTO_UTIL; xOff = (w - DISP_W * k) / 2; }                // sin pantalla completa: se achica para que se vea todo
+    document.documentElement.style.setProperty('--mm', k + 'px');
+    const kx = k * cal.sx, ky = k * cal.sy;
+    const place = (el, cx, cy, ww, hh, pad) => {
+      el.style.left = (xOff + (cx - ww / 2 + cal.dx - pad) * kx) + 'px';
+      el.style.top = ((cy - hh / 2 + cal.dy - pad) * ky) + 'px';
+      el.style.width = ((ww + 2 * pad) * kx) + 'px';
+      el.style.height = ((hh + 2 * pad) * ky) + 'px';
+    };
+    place(lcd, VENTANA.cx, VENTANA.cy, VENTANA.w, VENTANA.h, 0.6);
+    place(lcdHole, VENTANA.cx, VENTANA.cy, VENTANA.w, VENTANA.h, 0);
+    HUECOS.forEach(h => { place(keyEls[h.id], h.cx, h.cy, h.w, h.h, PAD); place(holeEls[h.id], h.cx, h.cy, h.w, h.h, 0); });
+  }
+  window.addEventListener('resize', layout);
+
+  /* ============ PANTALLA (solo números, fórmulas y códigos) ============ */
+  function stat(text, quiet) {
+    screen.innerHTML = '';
+    const p = document.createElement('p');
+    p.className = 'stat' + (quiet ? ' quiet' : ''); p.textContent = text;
+    screen.appendChild(p);
+  }
+
+  function setBusy(on) {
+    busy = on;
+    lcd.classList.toggle('busy', on);
+    keyEls.r8c2.disabled = on;   // la cámara siempre queda disponible
+    keyEls.r8c4.disabled = on || !imageB64;
+  }
+
+  function paint() {
+    marcar();
+    if (!data) { stat(view !== 'des' ? '—' : (imageB64 ? 'FOTO ✓' : '_')); return; }
+    screen.innerHTML = '';
+    data.forEach(e => {
+      const box = document.createElement('div'); box.className = 'ej';
+      const h = document.createElement('h3'); h.textContent = e.item;
+      const pre = document.createElement('pre');
+      pre.textContent = (view === 'datos' ? e.datos : e.desarrollo) || '—';
+      box.append(h, pre);
+      screen.appendChild(box);
+    });
+    screen.scrollTop = 0;
+  }
+
+  /* ============ CALIBRACIÓN ============ */
+  function calTexto() {
+    screen.innerHTML = '';
+    const p = document.createElement('p'); p.className = 'cal-num';
+    p.textContent = `X${cal.dx.toFixed(2)} Y${cal.dy.toFixed(2)} W${cal.sx.toFixed(3)} H${cal.sy.toFixed(3)}`;
+    screen.appendChild(p);
+  }
+  function guardarCal() { try { localStorage.setItem('cal_carcasa2', JSON.stringify(cal)); } catch (e) {} }
+  function entrarCal() { calMode = true; stage.classList.add('cal'); etiquetas(); calTexto(); }
+  function salirCal() { calMode = false; stage.classList.remove('cal'); guardarCal(); etiquetas(); paint(); }
+
+  /* ============ ACCIONES DE LAS TECLAS ============ */
+  function pulsar(id) {
+    const def = calMode ? CAL[id] : FUNCIONES[id];
+    if (!def) return;
+    const ajustar = () => { layout(); calTexto(); };
+    switch (def.f) {
+      case 'datos': view = view === 'datos' ? 'des' : 'datos'; paint(); break;
+      case 'cam': capturarDirecto(); break;
+      case 'mode': stage.classList.toggle('hide'); break;   // oculta lo que hay en la pantalla; las teclas se quedan
+      case 'eq': resolver(); break;
+      case 'cal-left': cal.dx -= 0.25; ajustar(); break;
+      case 'cal-right': cal.dx += 0.25; ajustar(); break;
+      case 'cal-up': cal.dy -= 0.25; ajustar(); break;
+      case 'cal-down': cal.dy += 0.25; ajustar(); break;
+      case 'cal-wminus': cal.sx = Math.max(0.7, cal.sx - 0.005); ajustar(); break;
+      case 'cal-wplus': cal.sx = Math.min(1.3, cal.sx + 0.005); ajustar(); break;
+      case 'cal-hminus': cal.sy = Math.max(0.7, cal.sy - 0.005); ajustar(); break;
+      case 'cal-hplus': cal.sy = Math.min(1.3, cal.sy + 0.005); ajustar(); break;
+      case 'cal-reset': cal = { dx: 0, dy: 0, sx: 1, sy: 1 }; ajustar(); break;
+      case 'cal-ok': salirCal(); break;
+    }
+  }
+
+  /* Flechas ▲ ▼: mantener presionado para seguir desplazando */
+  function scrollKey(id, dir) {
+    const btn = keyEls[id];
+    let t1 = null, t2 = null;
+    const stop = () => { clearTimeout(t1); clearInterval(t2); };
+    btn.addEventListener('pointerdown', e => {
+      if (calMode) return;
+      e.preventDefault(); stop();
+      screen.scrollBy({ top: dir * Math.max(30, screen.clientHeight * 0.8), behavior: 'smooth' });
+      t1 = setTimeout(() => { t2 = setInterval(() => screen.scrollBy({ top: dir * 24 }), 80); }, 400);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, stop));
+    btn.addEventListener('contextmenu', e => e.preventDefault());
+  }
+  scrollKey('r5c5', -1);
+  scrollKey('r6c5', 1);
+
+  /* Mantener presionada la pantalla (1.5 s) abre la calibración */
+  (function () {
+    let t = null, x0 = 0, y0 = 0;
+    const stop = () => clearTimeout(t);
+    lcd.addEventListener('pointerdown', e => {
+      x0 = e.clientX; y0 = e.clientY; stop();
+      t = setTimeout(() => { if (!calMode) entrarCal(); }, 1500);
+    });
+    lcd.addEventListener('pointermove', e => { if (Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) > 10) stop(); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => lcd.addEventListener(ev, stop));
+  })();
+
+  /* ============ CÁMARA DIRECTA SIN CONFIRMACIÓN ============ */
+  async function asegurarCamara() {
+    if (stream && stream.active) return;
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    });
+    camVideo.srcObject = stream;
+    await camVideo.play();
+    await new Promise(r => {
+      if (camVideo.readyState >= 2 && camVideo.videoWidth) return r();
+      camVideo.addEventListener('loadeddata', r, { once: true });
+    });
+  }
+
+  async function capturarDirecto() {
+    try {
+      await asegurarCamara();
+      const vw = camVideo.videoWidth, vh = camVideo.videoHeight;
+      if (!vw || !vh) { stat('ERR CAM'); return; }
+      const max = 1600;
+      const k = Math.min(1, max / Math.max(vw, vh));
+      camCanvas.width = Math.round(vw * k);
+      camCanvas.height = Math.round(vh * k);
+      camCanvas.getContext('2d').drawImage(camVideo, 0, 0, camCanvas.width, camCanvas.height);
+      imageB64 = camCanvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+      data = null; view = 'des';
+      keyEls.r8c4.disabled = false;
+      paint();
+      resolver(true);
+    } catch (e) {
+      stat('ERR CAM');
+    }
+  }
+
+  /* ============ RESOLVER CON GEMINI ============ */
+  const diag = m => { if (window.__diag) window.__diag(m); };
+  const msgErr = j => (j && j.error && j.error.message) || '';
+
+  async function llamar(modelo, key, conSchema, signal) {
+    const cfg = { responseMimeType: 'application/json' };
+    if (conSchema) cfg.responseSchema = SCHEMA;
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(modelo) + ':generateContent', {
+      method: 'POST',
+      signal: signal,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM }] },
+        contents: [{ role: 'user', parts: [
+          { inlineData: { mimeType: 'image/jpeg', data: imageB64 } },
+          { text: 'Entrega solo los datos y el desarrollo de los ejercicios de la foto.' }
+        ] }],
+        generationConfig: cfg
+      })
+    });
+    let j = null;
+    try { j = await r.json(); } catch (e) {}
+    return { r: r, j: j };
+  }
+
+  let reqId = 0;
+  async function resolver(nueva) {
+    if ((busy && !nueva) || !imageB64) return;
+    const mi = ++reqId;
+    const ctl = new AbortController();
+    const limite = setTimeout(() => ctl.abort(), 120000);
+    const key = getKey();
+    diag('');
+    if (!key) { stat('ERR KEY'); return; }
+
+    view = 'des'; data = null; marcar();
+    setBusy(true);
+    stat('-', true);   // mientras piensa solo se ve un signo menos, discreto
+
+    try {
+      let res = null;
+      for (let i = 0; i < MODELOS.length; i++) {
+        res = await llamar(MODELOS[i], key, true, ctl.signal);
+        if (mi !== reqId) return;
+        if (res.r.status === 400 && /schema/i.test(msgErr(res.j))) {          // sin esquema, solo JSON
+          res = await llamar(MODELOS[i], key, false, ctl.signal);
+          if (mi !== reqId) return;
+        }
+        if (res.r.status !== 404) break;                                       // 404: el modelo ya no existe, prueba el siguiente
+      }
+      if (!res.r.ok) {
+        console.error(res.j);
+        diag('API ' + res.r.status + ': ' + msgErr(res.j).slice(0, 180));
+        stat('ERR ' + res.r.status);
+        return;
+      }
+      const j = res.j;
+      const parts = (j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+      const raw = parts.map(p => p.text || '').join('');
+      const lista = JSON.parse(raw.replace(/```json|```/g, '').trim()).ejercicios || [];
+      if (!lista.length) { stat('ERR ?'); return; }
+      data = lista;
+      paint();
+    } catch (e) {
+      if (mi !== reqId) return;
+      console.error(e);
+      diag('JS: ' + (e && e.message ? e.message : e));
+      stat(e && e.name === 'AbortError' ? 'ERR T' : (e instanceof SyntaxError ? 'ERR FMT' : 'ERR RED'));
+    } finally {
+      clearTimeout(limite);
+      if (mi === reqId) setBusy(false);
+    }
+  }
+
+  /* ============ PANTALLA COMPLETA ============
+     Se activa con el primer toque (al soltar el dedo, que es cuando el navegador lo permite). Si se sale
+     (por ejemplo al volver de la cámara), el siguiente toque en cualquier parte la vuelve a activar. */
+  function enPantallaCompleta() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function bloquearVertical() {
+    try { const o = window.screen && window.screen.orientation; if (o && o.lock) o.lock('portrait').catch(function () {}); } catch (e) {}   // 'screen' dentro de la app es la pantalla de resultados
+  }
+  function irPantallaCompleta() {
+    if (enPantallaCompleta()) return;
+    const d = document.documentElement;
+    const req = d.requestFullscreen || d.webkitRequestFullscreen;
+    if (!req) return;
+    try {
+      const p = req.call(d, { navigationUI: 'hide' });
+      if (p && p.then) p.then(() => { bloquearVertical(); setTimeout(layout, 200); }).catch(() => {});
+      else bloquearVertical();
+    } catch (e) {}
+    try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
+  }
+  ['pointerup', 'touchend', 'click'].forEach(ev => document.addEventListener(ev, irPantallaCompleta, true));
+  document.addEventListener('fullscreenchange', layout);
+  document.addEventListener('webkitfullscreenchange', layout);
+
+  etiquetas();
+  layout();
+  paint();
+})();
+</script>
+</body>
+</html>
