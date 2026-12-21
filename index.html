@@ -13,7 +13,7 @@
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
   :root {
-    --mm: 5.34px;                 /* píxeles CSS por milímetro (se recalcula al abrir) */
+    --mm: 5.34px;
     --lcd: #1E2229;
     --lcd-ink: #d3dccb;
     --lcd-strong: #f0f5ea;
@@ -30,11 +30,9 @@
   }
   body { font-family: var(--font); font-variant-ligatures: none; }
 
-  /* Todo lo que no sea la pantalla o una tecla no responde al toque */
   .lock { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 50; touch-action: none; }
   #stage { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 60; pointer-events: none; overflow: hidden; }
 
-  /* Ventana de la pantalla (61 × 17 mm) */
   .lcd {
     position: absolute; pointer-events: auto;
     background: var(--lcd); color: var(--lcd-ink);
@@ -51,7 +49,7 @@
   }
   .screen::-webkit-scrollbar { display: none; }
   .stat { margin: 0; font-size: calc(var(--mm) * 5); font-weight: 700; color: var(--lcd-strong); line-height: 1.1; }
-  .stat.quiet { font-size: 1em; font-weight: 400; text-align: right; color: var(--lcd-ink); }  /* "-" mientras piensa */
+  .stat.quiet { font-size: 1em; font-weight: 400; text-align: right; color: var(--lcd-ink); }
   .ej { margin: 0 0 calc(var(--mm) * 1.6); }
   .ej h3 { margin: 0; font-size: 1em; font-weight: 700; color: var(--lcd-strong); }
   .ej pre {
@@ -61,7 +59,6 @@
   }
   .cal-num { margin: 0; font-size: calc(var(--mm) * 2.8); font-weight: 700; color: var(--lcd-strong); }
 
-  /* Teclas (cada una cubre un hueco de la carcasa) */
   .key {
     position: absolute; pointer-events: auto;
     display: grid; place-items: center;
@@ -77,18 +74,42 @@
   .key:disabled { opacity: .4; }
   .key:focus-visible { outline: 2px solid #e8d36a; }
   .key svg { width: calc(var(--mm) * 5); height: calc(var(--mm) * 5); }
-  .key.dead { pointer-events: none; background: #14171b; box-shadow: none; }   /* sin función: no responde al toque */
+  .key.dead { pointer-events: none; background: #14171b; box-shadow: none; }
   .key.fn { color: #171b20; background: linear-gradient(180deg, #bcc3ce, #959eac); }
   .key.fn.on { background: linear-gradient(180deg, #f0d27a, #d4ae44); }
   .key.arrow { background: linear-gradient(180deg, #353b45, #20252c); }
   .key.eq { font-size: calc(var(--mm) * 4.6); color: #1c1206; background: linear-gradient(180deg, #f3a955, #d98128); }
-  #stage.hide .screen { visibility: hidden; }   /* 123: desaparece lo que hay en la pantalla, no las teclas */
+  #stage.hide .screen { visibility: hidden; }
 
-  /* Calibración: contornos de los huecos */
   .hole { position: absolute; display: none; border: 1px solid #ff4d4d; pointer-events: none; }
   #stage.cal .hole { display: block; }
 
-  /* Modal discreto para Gemini API Key */
+  #camOverlay {
+    display: none; position: fixed; inset: 0; z-index: 150;
+    background: #000; flex-direction: column; touch-action: auto;
+  }
+  #camOverlay.open { display: flex; }
+  #camVideo {
+    flex: 1; width: 100%; height: 100%; object-fit: cover; background: #000;
+  }
+  .cam-bar {
+    position: fixed; left: 0; right: 0; bottom: max(16px, env(safe-area-inset-bottom));
+    display: flex; align-items: center; justify-content: space-evenly; gap: 16px;
+    padding: 0 24px; pointer-events: none;
+  }
+  .cam-bar button {
+    pointer-events: auto; border: 0; cursor: pointer;
+    font: 700 14px var(--font); border-radius: 999px;
+  }
+  #camSnap {
+    width: 74px; height: 74px; background: #f3a955; color: #191106;
+    box-shadow: 0 0 0 4px rgba(255,255,255,.25);
+  }
+  #camClose {
+    padding: 12px 18px; background: rgba(24,28,34,.85); color: #e6ebe0;
+    border: 1px solid #4c5664 !important;
+  }
+
   #keyModal {
     display: none; position: fixed; inset: 0; z-index: 200;
     background: rgba(0, 0, 0, .82);
@@ -127,6 +148,14 @@
 <input id="file" type="file" accept="image/*" capture="environment" hidden>
 <div id="boot" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99;padding:8px;background:#000;color:#ff8a80;font:13px/1.3 monospace"></div>
 
+<div id="camOverlay" aria-hidden="true">
+  <video id="camVideo" autoplay playsinline muted></video>
+  <div class="cam-bar">
+    <button type="button" id="camClose">Cerrar</button>
+    <button type="button" id="camSnap">FOTO</button>
+  </div>
+</div>
+
 <div id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyTitle">
   <div class="key-card">
     <h2 id="keyTitle">Gemini API Key</h2>
@@ -141,7 +170,6 @@
 </div>
 
 <script>
-/* Si algo falla al cargar, el motivo aparece escrito arriba de la pantalla (se ve solo cuando hay un error) */
 (function () {
   var b = document.getElementById('boot');
   function mostrar(m) { b.style.display = 'block'; b.textContent = m; }
@@ -155,7 +183,6 @@
 (() => {
   /* ============ CONFIGURACIÓN ============ */
   const GEMINI_API_KEY = "";
-  // Se prueban en orden; si Google retira uno, pasa al siguiente (lista en ai.google.dev/gemini-api/docs/models)
   const MODELOS = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.6-flash"];
 
   /* ============ MEDIDAS (en milímetros) ============ */
@@ -163,7 +190,7 @@
   const DISP_W = PHONE.diag * 25.4 * PHONE.px_w / Math.hypot(PHONE.px_w, PHONE.px_h);
   const DISP_H = PHONE.diag * 25.4 * PHONE.px_h / Math.hypot(PHONE.px_w, PHONE.px_h);
   const WIN_W = 61, WIN_H = 17;
-  const VENT_TOP = 25.9;
+  const VENT_TOP = 30.9;                     // bajado ~5 mm (medio centímetro) respecto a 25.9
   const PAD = 1.2;
   const REF = { cx: 41.7, top: 34.9, w: 68.4, h: 19.8 };
   const FX = WIN_W / REF.w, FY = WIN_H / REF.h;
@@ -176,7 +203,7 @@
   HUECOS.push({ id: 'r8c4', cx: 62.95, cy: 149.4, w: 26.4, h: 8.6 });
   HUECOS.forEach(h => { h.cx = DISP_W / 2 + (h.cx - REF.cx) * FX; h.cy = VENT_TOP + (h.cy - REF.top) * FY; h.w *= FX; h.h *= FY; });
   const VENTANA = { cx: DISP_W / 2, cy: VENT_TOP + WIN_H / 2, w: WIN_W, h: WIN_H };
-  const ALTO_UTIL = Math.max(...HUECOS.map(h => h.cy + h.h / 2)) + PAD + 1;
+  const ALTO_UTIL = Math.max(...HUECOS.map(h => h.cy + h.h / 2)) + PAD + 6;
 
   const FUNCIONES = {
     r5c5: { f: 'up', label: '▲', cls: 'arrow' },
@@ -242,11 +269,12 @@ ${REFERENCIAS_CLASE}`;
 
   /* ============ ESTADO ============ */
   const $ = id => document.getElementById(id);
-  const stage = $('stage'), file = $('file');
-  const keyModal = $('keyModal'), keyInput = $('keyInput');
+  const stage = $('stage'), file =$('file');
+  const keyModal = $('keyModal'), keyInput =$('keyInput');
+  const camOverlay = $('camOverlay'), camVideo =$('camVideo');
   let imageB64 = null, busy = false, data = null, view = 'des', calMode = false;
   let cal = { dx: 0, dy: 0, sx: 1, sy: 1 };
-  let keyResolver = null;
+  let keyResolver = null, camStream = null;
 
   try {
     const g = JSON.parse(localStorage.getItem('cal_carcasa2') || 'null');
@@ -283,20 +311,10 @@ ${REFERENCIAS_CLASE}`;
     writeStoredKey(v);
     cerrarModalKey(v);
   });
-  $('keyClear').addEventListener('click', () => {
-    keyInput.value = '';
-    writeStoredKey('');
-    cerrarModalKey('');
-  });
-  $('keyCancel').addEventListener('click', () => cerrarModalKey(readStoredKey()));
+  $('keyClear').addEventListener('click', () => { keyInput.value = ''; writeStoredKey(''); cerrarModalKey(''); });$('keyCancel').addEventListener('click', () => cerrarModalKey(readStoredKey()));
   keyInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      $('keySave').click();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      $('keyCancel').click();
-    }
+    if (e.key === 'Enter') { e.preventDefault(); $('keySave').click(); }
+    else if (e.key === 'Escape') { e.preventDefault(); $('keyCancel').click(); }
   });
 
   const getKey = async (allowPrompt = false) => {
@@ -398,6 +416,53 @@ ${REFERENCIAS_CLASE}`;
   function entrarCal() { calMode = true; stage.classList.add('cal'); etiquetas(); calTexto(); }
   function salirCal() { calMode = false; stage.classList.remove('cal'); guardarCal(); etiquetas(); paint(); }
 
+  /* ============ CÁMARA DIRECTA (SIN CONFIRMACIÓN) ============ */
+  function detenerCamara() {
+    if (camStream) {
+      camStream.getTracks().forEach(t => t.stop());
+      camStream = null;
+    }
+    camVideo.srcObject = null;
+    camOverlay.classList.remove('open');
+    camOverlay.setAttribute('aria-hidden', 'true');
+  }
+
+  async function abrirCamaraDirecta() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      file.click();
+      return;
+    }
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false
+      });
+      camVideo.srcObject = camStream;
+      camOverlay.classList.add('open');
+      camOverlay.setAttribute('aria-hidden', 'false');
+    } catch (e) {
+      detenerCamara();
+      file.click();
+    }
+  }
+
+  $('camClose').addEventListener('click', detenerCamara);$('camSnap').addEventListener('click', () => {
+    const vw = camVideo.videoWidth, vh = camVideo.videoHeight;
+    if (!vw || !vh) return;
+    const max = 1600;
+    const k = Math.min(1, max / Math.max(vw, vh));
+    const c = document.createElement('canvas');
+    c.width = Math.round(vw * k);
+    c.height = Math.round(vh * k);
+    c.getContext('2d').drawImage(camVideo, 0, 0, c.width, c.height);
+    imageB64 = c.toDataURL('image/jpeg', 0.85).split(',')[1];
+    detenerCamara();
+    data = null; view = 'des';
+    keyEls.r8c4.disabled = false;
+    paint();
+    resolver(true);
+  });
+
   /* ============ ACCIONES DE LAS TECLAS ============ */
   function pulsar(id) {
     const def = calMode ? CAL[id] : FUNCIONES[id];
@@ -405,7 +470,7 @@ ${REFERENCIAS_CLASE}`;
     const ajustar = () => { layout(); calTexto(); };
     switch (def.f) {
       case 'datos': view = view === 'datos' ? 'des' : 'datos'; paint(); break;
-      case 'cam': file.click(); break;
+      case 'cam': abrirCamaraDirecta(); break;
       case 'mode': stage.classList.toggle('hide'); break;
       case 'eq': resolver(); break;
       case 'cal-left': cal.dx -= 0.25; ajustar(); break;
@@ -449,7 +514,7 @@ ${REFERENCIAS_CLASE}`;
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => lcd.addEventListener(ev, stop));
   })();
 
-  /* ============ CÁMARA ============ */
+  /* ============ RESPALDO ARCHIVO ============ */
   file.onchange = async () => {
     const f = file.files[0];
     if (!f) return;
@@ -562,29 +627,7 @@ ${REFERENCIAS_CLASE}`;
     try { const o = window.screen && window.screen.orientation; if (o && o.lock) o.lock('portrait').catch(function () {}); } catch (e) {}
   }
   function irPantallaCompleta() {
-    if (keyModal.classList.contains('open')) return;
+    if (keyModal.classList.contains('open') || camOverlay.classList.contains('open')) return;
     if (enPantallaCompleta()) return;
     const d = document.documentElement;
-    const req = d.requestFullscreen || d.webkitRequestFullscreen;
-    if (!req) return;
-    try {
-      const p = req.call(d, { navigationUI: 'hide' });
-      if (p && p.then) p.then(() => { bloquearVertical(); setTimeout(layout, 200); }).catch(() => {});
-      else bloquearVertical();
-    } catch (e) {}
-    try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}
-  }
-  ['pointerup', 'touchend', 'click'].forEach(ev => document.addEventListener(ev, irPantallaCompleta, true));
-  document.addEventListener('fullscreenchange', layout);
-  document.addEventListener('webkitfullscreenchange', layout);
-
-  etiquetas();
-  layout();
-  paint();
-  if (!GEMINI_API_KEY.trim() && !readStoredKey()) {
-    abrirModalKey();
-  }
-})();
-</script>
-</body>
-</html>
+    const req = d.requestFullscreen || d.webkit
